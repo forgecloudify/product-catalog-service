@@ -1,0 +1,38 @@
+services:
+  spanner-emulator:
+    image: gcr.io/cloud-spanner-emulator/emulator:latest
+    platform: linux/amd64
+    ports:
+      - "9010:9010"
+      - "9020:9020"
+
+  spanner-init:
+    image: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    platform: linux/amd64
+    depends_on:
+      - spanner-emulator
+    environment:
+      - SPANNER_EMULATOR_HOST=spanner-emulator:9010
+    volumes:
+      - ./migrations:/migrations
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -e
+        echo 'Waiting for Spanner emulator...'
+        until curl -s -o /dev/null http://spanner-emulator:9020; do
+          echo 'Not ready, retrying in 2s...' && sleep 2
+        done
+        echo 'Emulator ready. Configuring gcloud...'
+        gcloud config configurations create emulator --quiet || true
+        gcloud config set auth/disable_credentials true --quiet
+        gcloud config set project test-project --quiet
+        gcloud config set api_endpoint_overrides/spanner http://spanner-emulator:9020/ --quiet
+        echo 'Creating instance...'
+        gcloud spanner instances create test-instance --config=emulator-config --description=test --nodes=1 --quiet
+        echo 'Creating database...'
+        gcloud spanner databases create product-catalog --instance=test-instance --quiet
+        echo 'Applying schema...'
+        gcloud spanner databases ddl update product-catalog --instance=test-instance --ddl-file=/migrations/001_initial_schema.sql --quiet
+        echo 'Done! Spanner emulator fully initialised.'
+    restart: on-failure
